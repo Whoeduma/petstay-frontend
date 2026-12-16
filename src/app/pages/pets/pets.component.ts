@@ -1,11 +1,12 @@
 import { DatePipe } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit } from '@angular/core';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { ToastrService } from 'ngx-toastr';
-import { Especie, Pet, Porte } from '../../models/pet';
+import { Especie, Pet, PetRequest, Porte } from '../../models/pet';
 import { PetService } from '../../services/pet.service';
-import { ReservaService } from '../../services/reserva.service';
 import { descreverEspecie } from '../../utils/descrever-especie';
+import { mensagemErroApi } from '../../utils/mensagem-erro-api';
 import { textoParaData } from '../../utils/texto-para-data';
 
 @Component({
@@ -44,7 +45,6 @@ export class PetsComponent implements OnInit {
 
   constructor(
     private petService: PetService,
-    private reservaService: ReservaService,
     private toastr: ToastrService,
     private datePipe: DatePipe
   ) { }
@@ -54,7 +54,10 @@ export class PetsComponent implements OnInit {
   }
 
   carregarPets(): void {
-    this.listaPets = this.petService.listarPets();
+    this.petService.listarPets().subscribe({
+      next: (pets) => this.listaPets = pets,
+      error: (erro: HttpErrorResponse) => this.mostrarErro(erro)
+    });
   }
 
   campoInvalido(nomeCampo: string): boolean {
@@ -84,8 +87,7 @@ export class PetsComponent implements OnInit {
     }
 
     const valores = this.formPet.getRawValue();
-    const pet: Pet = {
-      id: this.idPetEmEdicao ?? Date.now(),
+    const pet: PetRequest = {
       nome: valores.nome!,
       especie: valores.especie!,
       porte: valores.porte,
@@ -95,20 +97,17 @@ export class PetsComponent implements OnInit {
       telefoneTutor: valores.telefoneTutor!
     };
 
-    const pets = this.petService.listarPets();
-
     if (this.idPetEmEdicao) {
-      const indice = pets.findIndex((petSalvo) => petSalvo.id === this.idPetEmEdicao);
-      pets[indice] = pet;
-      this.toastr.success(`Pet ${pet.nome} atualizado.`, 'Sucesso');
+      this.petService.editarPet(this.idPetEmEdicao, pet).subscribe({
+        next: (petSalvo) => this.concluirSalvamento(`Pet ${petSalvo.nome} atualizado.`),
+        error: (erro: HttpErrorResponse) => this.mostrarErro(erro)
+      });
     } else {
-      pets.push(pet);
-      this.toastr.success(`Pet ${pet.nome} cadastrado.`, 'Sucesso');
+      this.petService.cadastrarPet(pet).subscribe({
+        next: (petSalvo) => this.concluirSalvamento(`Pet ${petSalvo.nome} cadastrado.`),
+        error: (erro: HttpErrorResponse) => this.mostrarErro(erro)
+      });
     }
-
-    this.petService.salvarPets(pets);
-    this.carregarPets();
-    this.limparFormulario();
   }
 
   editarPet(pet: Pet): void {
@@ -123,25 +122,26 @@ export class PetsComponent implements OnInit {
   }
 
   excluirPet(pet: Pet): void {
-    if (this.possuiReservaAgendada(pet)) {
-      this.toastr.error(`O pet ${pet.nome} possui reserva agendada e não pode ser excluído.`, 'Erro');
-      return;
-    }
-
     this.idPetConfirmandoExclusao = pet.id;
   }
 
   confirmarExclusao(pet: Pet): void {
-    const pets = this.petService.listarPets().filter((petSalvo) => petSalvo.id !== pet.id);
-    this.petService.salvarPets(pets);
-    this.carregarPets();
-    this.idPetConfirmandoExclusao = null;
+    this.petService.excluirPet(pet.id).subscribe({
+      next: () => {
+        this.idPetConfirmandoExclusao = null;
 
-    if (this.idPetEmEdicao === pet.id) {
-      this.limparFormulario();
-    }
+        if (this.idPetEmEdicao === pet.id) {
+          this.limparFormulario();
+        }
 
-    this.toastr.success(`Pet ${pet.nome} excluído.`, 'Sucesso');
+        this.carregarPets();
+        this.toastr.success(`Pet ${pet.nome} excluído.`, 'Sucesso');
+      },
+      error: (erro: HttpErrorResponse) => {
+        this.idPetConfirmandoExclusao = null;
+        this.mostrarErro(erro);
+      }
+    });
   }
 
   desistirDaExclusao(): void {
@@ -180,8 +180,13 @@ export class PetsComponent implements OnInit {
     return this.datePipe.transform(data, 'yyyy-MM-dd')!;
   }
 
-  private possuiReservaAgendada(pet: Pet): boolean {
-    return this.reservaService.listarReservas()
-      .some((reserva) => reserva.idPet === pet.id && reserva.status === 'AGENDADA');
+  private concluirSalvamento(mensagem: string): void {
+    this.toastr.success(mensagem, 'Sucesso');
+    this.carregarPets();
+    this.limparFormulario();
+  }
+
+  private mostrarErro(erro: HttpErrorResponse): void {
+    this.toastr.error(mensagemErroApi(erro), 'Erro');
   }
 }

@@ -1,12 +1,14 @@
 import { CurrencyPipe, DatePipe } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit } from '@angular/core';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { ToastrService } from 'ngx-toastr';
 import { Pet } from '../../models/pet';
-import { Reserva, StatusReserva } from '../../models/reserva';
+import { Reserva, ReservaRequest, StatusReserva } from '../../models/reserva';
 import { PetService } from '../../services/pet.service';
 import { ReservaService } from '../../services/reserva.service';
 import { descreverEspecie } from '../../utils/descrever-especie';
+import { mensagemErroApi } from '../../utils/mensagem-erro-api';
 import { periodoReservaValidator } from '../../utils/periodo-reserva.validator';
 import { textoParaData } from '../../utils/texto-para-data';
 
@@ -17,15 +19,6 @@ import { textoParaData } from '../../utils/texto-para-data';
 })
 export class ReservasComponent implements OnInit {
   public readonly valorBanho = 40;
-  private readonly valorDiariaGato = 50;
-  private readonly valorDiariaCaoP = 60;
-  private readonly valorDiariaCaoM = 80;
-  private readonly valorDiariaCaoG = 100;
-  private readonly diariasParaDesconto = 7;
-  private readonly percentualDesconto = 0.1;
-  private readonly maximoDiarias = 30;
-  private readonly horaEntrada = 12;
-  private readonly horasMinimasSemMulta = 48;
 
   public listaPets: Pet[] = [];
   public listaReservas: Reserva[] = [];
@@ -62,21 +55,23 @@ export class ReservasComponent implements OnInit {
   }
 
   carregarPets(): void {
-    this.listaPets = this.petService.listarPets();
-    this.opcoesPet = this.listaPets.map((pet) => ({
-      label: `${pet.nome} (${descreverEspecie(pet)}, vacina até ${this.formatarData(pet.validadeVacina)})`,
-      value: pet.id
-    }));
+    this.petService.listarPets().subscribe({
+      next: (pets) => {
+        this.listaPets = pets;
+        this.opcoesPet = this.listaPets.map((pet) => ({
+          label: `${pet.nome} (${descreverEspecie(pet)}, vacina até ${this.formatarData(pet.validadeVacina)})`,
+          value: pet.id
+        }));
+      },
+      error: (erro: HttpErrorResponse) => this.mostrarErro(erro)
+    });
   }
 
   carregarReservas(): void {
-    const reservas = this.reservaService.listarReservas();
-
-    if (this.filtroStatus) {
-      this.listaReservas = reservas.filter((reserva) => reserva.status === this.filtroStatus);
-    } else {
-      this.listaReservas = reservas;
-    }
+    this.reservaService.listarReservas(this.filtroStatus).subscribe({
+      next: (reservas) => this.listaReservas = reservas,
+      error: (erro: HttpErrorResponse) => this.mostrarErro(erro)
+    });
   }
 
   filtrarPorStatus(status: StatusReserva | null): void {
@@ -103,57 +98,26 @@ export class ReservasComponent implements OnInit {
     }
 
     const valores = this.formReserva.getRawValue();
-    const pet = this.listaPets.find((petSalvo) => petSalvo.id === valores.idPet);
-
-    if (!pet) {
-      this.toastr.error('Selecione um pet cadastrado.', 'Erro');
-      return;
-    }
-
-    const dataEntrada = this.converterParaTexto(valores.dataEntrada!);
-    const dataSaida = this.converterParaTexto(valores.dataSaida!);
-    const dataCadastro = this.reservaEmEdicao ? this.reservaEmEdicao.dataCadastro : this.dataDeHoje();
-    const quantidadeDiarias = this.calcularDiarias(dataEntrada, dataSaida);
-
-    const mensagemErro = this.validarRegras(pet, dataEntrada, dataSaida, dataCadastro, quantidadeDiarias);
-    if (mensagemErro) {
-      this.toastr.error(mensagemErro, 'Erro');
-      return;
-    }
-
-    const valorDiaria = this.calcularValorDiaria(pet);
-    const incluiBanho = !!valores.incluiBanho;
-    const reserva: Reserva = {
-      id: this.reservaEmEdicao ? this.reservaEmEdicao.id : Date.now(),
-      idPet: pet.id,
-      nomePet: pet.nome,
-      descricaoPet: descreverEspecie(pet),
-      dataCadastro: dataCadastro,
-      dataEntrada: dataEntrada,
-      dataSaida: dataSaida,
-      incluiBanho: incluiBanho,
-      status: 'AGENDADA',
-      quantidadeDiarias: quantidadeDiarias,
-      valorDiaria: valorDiaria,
-      valorTotal: this.calcularValorTotal(valorDiaria, quantidadeDiarias, incluiBanho),
-      valorMulta: 0
+    const reserva: ReservaRequest = {
+      idPet: valores.idPet!,
+      dataEntrada: this.converterParaTexto(valores.dataEntrada!),
+      dataSaida: this.converterParaTexto(valores.dataSaida!),
+      incluiBanho: !!valores.incluiBanho
     };
 
-    const reservas = this.reservaService.listarReservas();
-    const valorFormatado = this.formatarValor(reserva.valorTotal);
-
     if (this.reservaEmEdicao) {
-      const indice = reservas.findIndex((reservaSalva) => reservaSalva.id === reserva.id);
-      reservas[indice] = reserva;
-      this.toastr.success(`Reserva atualizada. Valor: ${valorFormatado}.`, 'Sucesso');
+      this.reservaService.editarReserva(this.reservaEmEdicao.id, reserva).subscribe({
+        next: (reservaSalva) =>
+          this.concluirSalvamento(`Reserva atualizada. Valor: ${this.formatarValor(reservaSalva.valorTotal)}.`),
+        error: (erro: HttpErrorResponse) => this.mostrarErro(erro)
+      });
     } else {
-      reservas.push(reserva);
-      this.toastr.success(`Reserva cadastrada. Valor: ${valorFormatado}.`, 'Sucesso');
+      this.reservaService.cadastrarReserva(reserva).subscribe({
+        next: (reservaSalva) =>
+          this.concluirSalvamento(`Reserva cadastrada. Valor: ${this.formatarValor(reservaSalva.valorTotal)}.`),
+        error: (erro: HttpErrorResponse) => this.mostrarErro(erro)
+      });
     }
-
-    this.reservaService.salvarReservas(reservas);
-    this.carregarReservas();
-    this.limparFormulario();
   }
 
   editarReserva(reserva: Reserva): void {
@@ -181,6 +145,25 @@ export class ReservasComponent implements OnInit {
     this.idReservaConfirmandoCancelamento = reserva.id;
   }
 
+  confirmarCancelamento(reserva: Reserva): void {
+    this.reservaService.cancelarReserva(reserva.id).subscribe({
+      next: (reservaCancelada) => {
+        this.idReservaConfirmandoCancelamento = null;
+
+        if (this.reservaEmEdicao?.id === reserva.id) {
+          this.limparFormulario();
+        }
+
+        this.carregarReservas();
+        this.toastr.success(`Reserva cancelada. Multa: ${this.formatarValor(reservaCancelada.valorMulta)}.`, 'Sucesso');
+      },
+      error: (erro: HttpErrorResponse) => {
+        this.idReservaConfirmandoCancelamento = null;
+        this.mostrarErro(erro);
+      }
+    });
+  }
+
   desistirDoCancelamento(): void {
     this.idReservaConfirmandoCancelamento = null;
   }
@@ -198,7 +181,7 @@ export class ReservasComponent implements OnInit {
 
   especieDoPet(reserva: Reserva): string {
     const pet = this.listaPets.find((petSalvo) => petSalvo.id === reserva.idPet);
-    return pet ? descreverEspecie(pet) : reserva.descricaoPet;
+    return pet ? descreverEspecie(pet) : '';
   }
 
   descreverEstadia(reserva: Reserva): string {
@@ -207,109 +190,14 @@ export class ReservasComponent implements OnInit {
     return `${reserva.quantidadeDiarias} ${diarias}, ${banho}`;
   }
 
-  private validarRegras(pet: Pet, dataEntrada: string, dataSaida: string, dataCadastro: string,
-    quantidadeDiarias: number): string | null {
-    if (dataEntrada < dataCadastro) {
-      return `A entrada não pode ser anterior à data de cadastro da reserva (${this.formatarData(dataCadastro)}).`;
-    }
-
-    if (quantidadeDiarias > this.maximoDiarias) {
-      return `A estadia pode ter no máximo ${this.maximoDiarias} diárias (informado: ${quantidadeDiarias}).`;
-    }
-
-    if (pet.validadeVacina < dataSaida) {
-      return `A vacina do pet ${pet.nome} vence em ${this.formatarData(pet.validadeVacina)}, `
-        + `antes da saída em ${this.formatarData(dataSaida)}.`;
-    }
-
-    const reservaSobreposta = this.buscarReservaSobreposta(pet.id, dataEntrada, dataSaida);
-    if (reservaSobreposta) {
-      return `O pet ${pet.nome} já possui reserva agendada entre `
-        + `${this.formatarData(reservaSobreposta.dataEntrada)} e ${this.formatarData(reservaSobreposta.dataSaida)}.`;
-    }
-
-    return null;
-  }
-
-  private buscarReservaSobreposta(idPet: number, dataEntrada: string, dataSaida: string): Reserva | undefined {
-    const idReservaEmEdicao = this.reservaEmEdicao ? this.reservaEmEdicao.id : null;
-
-    return this.reservaService.listarReservas().find((reserva) =>
-      reserva.idPet === idPet
-      && reserva.status === 'AGENDADA'
-      && reserva.id !== idReservaEmEdicao
-      && dataEntrada < reserva.dataSaida
-      && dataSaida > reserva.dataEntrada
-    );
-  }
-
-  private calcularDiarias(dataEntrada: string, dataSaida: string): number {
-    const umDiaEmMilissegundos = 24 * 60 * 60 * 1000;
-    const entrada = textoParaData(dataEntrada);
-    const saida = textoParaData(dataSaida);
-
-    return Math.round((saida.getTime() - entrada.getTime()) / umDiaEmMilissegundos);
-  }
-
-  private calcularValorDiaria(pet: Pet): number {
-    if (pet.especie === 'GATO') {
-      return this.valorDiariaGato;
-    }
-    if (pet.porte === 'P') {
-      return this.valorDiariaCaoP;
-    }
-    if (pet.porte === 'M') {
-      return this.valorDiariaCaoM;
-    }
-    return this.valorDiariaCaoG;
-  }
-
-  private calcularValorTotal(valorDiaria: number, quantidadeDiarias: number, incluiBanho: boolean): number {
-    let valorDiarias = valorDiaria * quantidadeDiarias;
-
-    if (quantidadeDiarias >= this.diariasParaDesconto) {
-      valorDiarias = valorDiarias - valorDiarias * this.percentualDesconto;
-    }
-
-    const valorDoBanho = incluiBanho ? this.valorBanho : 0;
-
-    return Math.round((valorDiarias + valorDoBanho) * 100) / 100;
-  }
-
-  private calcularMulta(reserva: Reserva): number {
-    const umaHoraEmMilissegundos = 60 * 60 * 1000;
-    const entrada = textoParaData(reserva.dataEntrada);
-    entrada.setHours(this.horaEntrada);
-
-    const horasAteEntrada = (entrada.getTime() - Date.now()) / umaHoraEmMilissegundos;
-
-    return horasAteEntrada < this.horasMinimasSemMulta ? reserva.valorDiaria : 0;
-  }
-
-  confirmarCancelamento(reserva: Reserva): void {
-    const valorMulta = this.calcularMulta(reserva);
-    const reservas = this.reservaService.listarReservas();
-    const reservaSalva = reservas.find((item) => item.id === reserva.id);
-
-    if (!reservaSalva) {
-      return;
-    }
-
-    reservaSalva.status = 'CANCELADA';
-    reservaSalva.valorMulta = valorMulta;
-    this.reservaService.salvarReservas(reservas);
-    this.idReservaConfirmandoCancelamento = null;
-
-    if (this.reservaEmEdicao?.id === reserva.id) {
-      this.limparFormulario();
-    }
-
+  private concluirSalvamento(mensagem: string): void {
+    this.toastr.success(mensagem, 'Sucesso');
     this.carregarReservas();
-    this.toastr.success(`Reserva cancelada. Multa: ${this.formatarValor(valorMulta)}.`, 'Sucesso');
+    this.limparFormulario();
   }
 
-  private dataDeHoje(): string {
-    return this.datePipe.transform(new Date(), 'yyyy-MM-dd')!;
+  private mostrarErro(erro: HttpErrorResponse): void {
+    this.toastr.error(mensagemErroApi(erro), 'Erro');
   }
 
   private converterParaTexto(data: Date): string {

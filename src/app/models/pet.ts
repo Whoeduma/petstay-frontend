@@ -12,3 +12,13 @@ export interface Pet {
   nomeTutor: string;
   telefoneTutor: string;
 }
+
+export interface PetRequest {
+  nome: string;
+  especie: Especie;
+  porte: Porte | null;
+  dataNascimento: string;
+  validadeVacina: string;
+  nomeTutor: string;
+  telefoneTutor: string;
+}

@@ -4,7 +4,6 @@ export interface Reserva {
   id: number;
   idPet: number;
   nomePet: string;
-  descricaoPet: string;
   dataCadastro: string;
   dataEntrada: string;
   dataSaida: string;
@@ -14,4 +13,11 @@ export interface Reserva {
   valorDiaria: number;
   valorTotal: number;
   valorMulta: number;
+}
+
+export interface ReservaRequest {
+  idPet: number;
+  dataEntrada: string;
+  dataSaida: string;
+  incluiBanho: boolean;
 }
